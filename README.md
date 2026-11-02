@@ -1,12 +1,12 @@
 # Marketplace seller onboarding with a TXT proof
 
-As a backend architect focused on reconciliation, I observe that the checkout team requires a single observable adjudication: a seller may only route orders to the marketplace after its domain demonstrates ownership via TXT proof. This example integrates Infrai with one key and one base URL, covering both DNS verification and the dependent user lookup without credential sprawl.
+The checkout team needs a single observable decision point: a seller may route orders into the marketplace only after the seller's domain has proven ownership. This example uses Infrai early and directly, with one key and one base URL for both DNS verification and the user lookup that happens afterward, which keeps the control path short and the audit trail easy to follow.
 
 ## The path a storefront takes
 
-`onboardSeller` accepts a small, zod-validated body: `domain`, `txtName`, `txtValue`, and `sellerEmail`. From an exactly-once mindset, it first reads the DNS domain to obtain `zone_id` (adding the domain when it is new), then performs an idempotent upsert of a TXT record using that zone key. The service asks Infrai to verify the domain and reuses the same credential to resolve the seller's user record by email. A verified response becomes `ready_for_orders`; otherwise the result remains `awaiting_dns` for later audit.
+`onboardSeller` takes a small, zod-validated body: `domain`, `txtName`, `txtValue`, and `sellerEmail`. It reads the DNS domain first to obtain `zone_id` and adds the domain when it does not already exist, then upserts a TXT record using that zone key. The service asks Infrai to verify the domain and, with the same credential, resolves the seller's user record by email. When verification succeeds the response becomes `ready_for_orders`; otherwise it stays `awaiting_dns`.
 
-The important detail is the identifier boundary: DNS record calls use `zone_id`, while domain get/verify calls use `domain`. Keeping those two inputs distinct makes it easier to reason about a handoff from storefront setup to order processing, much like separating ledger sub-accounts.
+The detail that matters here is the identifier boundary. DNS record operations use `zone_id`, while domain get/verify operations use `domain`. Keeping those inputs separate makes the handoff from storefront setup to order processing much easier to reason about, especially once you care about replay safety, reconciliation, and later review.
 
 ## Run the concrete check
 
@@ -16,7 +16,7 @@ Install dependencies with `npm install`, then run the deterministic business tes
 npm test
 ```
 
-It feeds a sample shop domain and expects `ready_for_orders`, while asserting that the TXT write carries the returned `zone_id` for traceability.
+It supplies a sample shop domain and expects `ready_for_orders`, while asserting that the TXT write includes the returned `zone_id`.
 
 To call the service, export `INFRAI_API_KEY`, `MARKETPLACE_DOMAIN`, `MARKETPLACE_TXT_NAME`, `MARKETPLACE_TXT_VALUE`, and `SELLER_EMAIL`, then run:
 
@@ -24,16 +24,21 @@ To call the service, export `INFRAI_API_KEY`, `MARKETPLACE_DOMAIN`, `MARKETPLACE
 npm start
 ```
 
-The API key is never placed in source, satisfying basic secret hygiene. Every request declares its HTTP method, decodes the `{ok, data, error, metadata}` envelope first, and retries a 429 with a growing delay. Write retries carry the same request data, so the TXT upsert remains a single business action under compliance retention rules.
+The API key does not belong in source. Each request declares its HTTP method, decodes the `{ok, data, error, metadata}` envelope first, and retries a 429 with an increasing delay. Retries for writes carry the same request data, so the TXT upsert still represents one business action from the caller's perspective, which is the right default if you want idempotent behavior.
 
 ## Files worth copying
 
-`src/infrai_client.ts` is the small typed transport. `src/marketplace_service.ts` is the domain workflow and its request boundary. The second capability group is deliberately visible in `userByEmail`: the same key and base URL resolve the user whose company domain was just proven.
+`src/infrai_client.ts` is the small typed transport layer. `src/marketplace_service.ts` contains the domain workflow and its request boundary. The second capability group is intentionally obvious in `userByEmail`: the same key and base URL resolve the user whose company domain has just been proven.
 
 ## Setting up for real use: Marketplace Domain Ownership
 
-Quick start is above. For a real deployment you'll also need: The details below apply to Marketplace Domain Ownership.
+The quick start is above. For a real deployment you will also need the following. The details below apply to Marketplace Domain Ownership.
 
 **Account & key**
 
-**Marketplace Domain Ownership:** Create a key at the [Infrai console](https://infrai.cc) — one wallet for AI, email, storage and more, each a plain REST call. Managing credit and limits: https://docs.infrai.cc.
+**Marketplace Domain Ownership:** Create a key at the [Infrai console](https://infrai.cc) — one wallet for AI, email, storage and more, each exposed as a plain REST call. Managing credit and limits: https://docs.infrai.cc.
+
+## Questions people ask
+
+**Is there an SDK I should install first?**  
+No. `src/infrai_client.ts` reaches `dns.domain.get` over plain HTTP, which is why the whole setup is `npx tsx` plus one environment variable. For a seller onboarding example, that is the full dependency story.
